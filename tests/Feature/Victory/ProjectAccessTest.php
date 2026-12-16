@@ -52,6 +52,81 @@ class ProjectAccessTest extends TestCase
             ->assertOk();
     }
 
+    public function test_project_index_access_returns_only_current_authority_and_revokes_on_next_read(): void
+    {
+        $this->project->custom_value4 = 'julia-workspace-pilot';
+        $this->project->save();
+        $this->grant('viewer');
+        CompanyToken::where('token', $this->token)->update(['name' => 'julia-workspace']);
+        $other = Task::factory()->create([
+            'company_id' => $this->company->id,
+            'project_id' => $this->project->id,
+            'user_id' => $this->user->id,
+            'description' => 'Private task content for authority endpoint test',
+            'time_log' => '[[1600000000,1600000020,"Private time note",true]]',
+        ]);
+        $mine = Task::factory()->create([
+            'company_id' => $this->company->id,
+            'project_id' => $this->project->id,
+            'user_id' => $this->user->id,
+            'assigned_user_id' => $this->member->id,
+        ]);
+        $path = '/api/v1/victory/projects/' . $this->project->hashed_id . '/index-access';
+        $this->withHeaders(['X-API-TOKEN' => $this->token, 'X-Victory-Actor' => $this->member->email])
+            ->getJson($path)
+            ->assertOk()
+            ->assertJsonPath('data.enforced', true)
+            ->assertJsonPath('data.company_id', $this->company->hashed_id)
+            ->assertJsonPath('data.user_id', $this->member->hashed_id)
+            ->assertJsonPath('data.is_admin', false)
+            ->assertJsonPath('data.project.role', 'viewer')
+            ->assertJsonPath('data.project.archived', false)
+            ->assertJsonPath('data.tasks.0.owner_id', $this->user->hashed_id)
+            ->assertJsonPath('data.tasks.0.time_visible', false)
+            ->assertJsonPath('data.tasks.1.id', $mine->hashed_id)
+            ->assertJsonPath('data.tasks.1.owner_id', $this->member->hashed_id)
+            ->assertJsonPath('data.tasks.1.time_visible', true)
+            ->assertJsonPath('data.tasks.1.archived', false)
+            ->assertDontSee('Private task content')
+            ->assertDontSee('Private time note')
+            ->assertJsonMissingPath('data.tasks.0.time_log');
+
+        $mine->assigned_user_id = null;
+        $mine->save();
+        $this->getJson($path)->assertOk()->assertJsonPath('data.tasks.1.time_visible', false);
+        $other->delete();
+        $this->getJson($path)->assertOk()->assertJsonCount(1, 'data.tasks')
+            ->assertJsonPath('data.tasks.0.id', $mine->hashed_id);
+
+        $this->withHeader('X-Victory-Actor', $this->user->email)->getJson($path)->assertOk()
+            ->assertJsonPath('data.project.role', 'admin')
+            ->assertJsonPath('data.tasks.0.time_visible', true);
+        $this->putJson('/api/v1/victory/access/users/' . $this->member->hashed_id, ['projects' => []])
+            ->assertOk();
+        $this->withHeader('X-Victory-Actor', $this->member->email)->getJson($path)->assertNotFound();
+    }
+
+    public function test_project_index_access_requires_pilot_marker_and_native_task_view(): void
+    {
+        $this->grant('viewer');
+        $path = '/api/v1/victory/projects/' . $this->project->hashed_id . '/index-access';
+        $this->withHeader('X-API-TOKEN', $this->memberToken)->getJson($path)->assertNotFound();
+
+        $this->project->custom_value4 = 'julia-workspace-pilot';
+        $this->project->save();
+        $this->member->company_users()->where('company_id', $this->company->id)
+            ->update(['permissions' => 'view_project']);
+        Task::factory()->create([
+            'company_id' => $this->company->id,
+            'project_id' => $this->project->id,
+            'user_id' => $this->user->id,
+        ]);
+        $this->getJson($path)->assertOk()->assertJsonCount(0, 'data.tasks');
+
+        config(['ninja.victory_project_access_enabled' => false]);
+        $this->getJson($path)->assertServiceUnavailable();
+    }
+
     /** Preserve the ingress token's cached role while changing current SQL state. */
     private function changeActorAfterReceiptStarts(array $changes, bool $deleteUser = false, bool $viewer = false): void
     {

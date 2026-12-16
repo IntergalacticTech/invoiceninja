@@ -111,6 +111,9 @@ class VictoryProjectAccess
         $includes = array_filter(explode(',', (string) $request->input('include', '')));
         abort_if(array_diff($includes, ['client', 'assigned_user', 'company_user']), 403, 'This relation is not available.');
         if ($request->isMethod('GET')) {
+            if (preg_match('#^victory/projects/[^/]+/index-access$#', $path)) {
+                return; // The endpoint checks the project grant before querying any rows.
+            }
             if (preg_match('#^victory/projects/([^/]+)/(people|workflow)$#', $path, $match)) {
                 abort_unless(Project::find($this->decodePrimaryKey($match[1])), 404);
                 return;
