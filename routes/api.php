@@ -436,6 +436,7 @@ Route::group(['middleware' => ['throttle:api', 'token_auth', \App\Http\Middlewar
     Route::post('victory/tasks/{task}/timer-note', [\App\Http\Controllers\Victory\WorkspaceTimerController::class, 'note']);
     Route::post('victory/workspace/tasks', [\App\Http\Controllers\Victory\WorkspaceTaskController::class, 'store']);
     Route::post('victory/tasks/{task}/workspace', [\App\Http\Controllers\Victory\WorkspaceTaskController::class, 'update']);
+    Route::put('victory/tasks/{task}/import-time-log', [TaskController::class, 'importTimeLog']);
 
     // VictoryCTO team app
     Route::post('victory/tasks', [\App\Http\Controllers\Victory\TeamTaskController::class, 'store']);
