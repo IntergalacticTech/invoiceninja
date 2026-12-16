@@ -441,6 +441,7 @@ Route::group(['middleware' => ['throttle:api', 'token_auth', \App\Http\Middlewar
     // VictoryCTO team app
     Route::post('victory/tasks', [\App\Http\Controllers\Victory\TeamTaskController::class, 'store']);
     Route::get('victory/tasks', [\App\Http\Controllers\Victory\TeamTaskController::class, 'index']);
+    Route::get('victory/projects/{project}/index-access', \App\Http\Controllers\Victory\ProjectIndexAccessController::class);
     Route::get('victory/projects/{project}/people', [\App\Http\Controllers\Victory\ProjectPeopleController::class, 'index']);
     Route::put('victory/projects/{project}/people', [\App\Http\Controllers\Victory\ProjectPeopleController::class, 'update']);
     Route::get('victory/projects/{project}/workflow', [\App\Http\Controllers\Victory\ProjectWorkflowController::class, 'index']);
