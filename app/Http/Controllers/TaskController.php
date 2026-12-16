@@ -20,6 +20,7 @@ use App\Http\Requests\Task\BulkTaskRequest;
 use App\Http\Requests\Task\CreateTaskRequest;
 use App\Http\Requests\Task\DestroyTaskRequest;
 use App\Http\Requests\Task\EditTaskRequest;
+use App\Http\Requests\Task\ImportTaskTimeLogRequest;
 use App\Http\Requests\Task\ShowTaskRequest;
 use App\Http\Requests\Task\SortTaskRequest;
 use App\Http\Requests\Task\StoreTaskRequest;
@@ -30,6 +31,7 @@ use App\Models\Task;
 use App\Models\TaskStatus;
 use App\Repositories\TaskRepository;
 use App\Services\Template\TemplateAction;
+use App\Services\Victory\WorkspaceCommands;
 use App\Transformers\TaskTransformer;
 use App\Utils\Ninja;
 use App\Utils\Traits\BulkOptions;
@@ -37,6 +39,8 @@ use App\Utils\Traits\MakesHash;
 use App\Utils\Traits\SavesDocuments;
 use App\Utils\Traits\Uploadable;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Class TaskController.
@@ -335,6 +339,52 @@ class TaskController extends BaseController
         return $this->itemResponse($workspacePolicy && $request->attributes->has('victory_original_time_owner')
             ? Task::where('company_id', auth()->user()->companyId())->lockForUpdate()->findOrFail($task->id)
             : $task->fresh());
+    }
+
+    /** Replace an import snapshot only if no timer changed it before we obtained the row lock. */
+    public function importTimeLog(ImportTaskTimeLogRequest $request, Task $task)
+    {
+        return DB::transaction(function () use ($request, $task) {
+            WorkspaceCommands::lockCurrentActor(administrator: true);
+            $actor = auth()->user();
+            $current = Task::where('company_id', $actor->companyId())->lockForUpdate()->findOrFail($task->id);
+            abort_if($current->is_deleted, 404);
+            abort_unless($actor->can('edit', $current), 403);
+            if ($current->invoice_id && $current->company->invoice_task_lock) {
+                throw ValidationException::withMessages(['id' => ctrans('texts.task_update_authorization_error')]);
+            }
+
+            $rawLog = (string) $current->getRawOriginal('time_log');
+            $actual = hash('sha256', $rawLog);
+            if (!hash_equals($actual, $request->validated('expected_time_log_sha256'))) {
+                return response()->json([
+                    'message' => 'The task time log changed. Reload it before importing.',
+                    'code' => 'time_log_conflict',
+                ], 409);
+            }
+
+            $running = $this->runningImportIntervals($rawLog);
+            $owner = (int) ($current->assigned_user_id ?: $current->user_id);
+            $requestedOwner = (int) ($request->input('assigned_user_id', $current->assigned_user_id) ?: $current->user_id);
+            abort_if($running !== $this->runningImportIntervals($request->validated('time_log'))
+                || ($running && $requestedOwner !== $owner), 422, 'An import cannot change a running timer.');
+
+            $request->offsetUnset('expected_time_log_sha256');
+
+            return $this->update($request, $current);
+        });
+    }
+
+    private function runningImportIntervals(string $timeLog): array
+    {
+        $running = [];
+        foreach (json_decode($timeLog, true) ?: [] as $interval) {
+            if (is_array($interval) && isset($interval[0]) && (int) ($interval[1] ?? 0) === 0) {
+                $running[] = [(int) $interval[0], $interval[2] ?? '', $interval[3] ?? true];
+            }
+        }
+
+        return $running;
     }
 
     /**
